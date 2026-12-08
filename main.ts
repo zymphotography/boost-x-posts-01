@@ -1,63 +1,84 @@
-// boost-x-posts-01 — entry program for the make.fun "Boost make.fun's newest
-// posts on X" bounty (boost-x-daily-20261207-2000).
-//
-// What this program does is deliberately tiny: it takes the POSTS.json file
-// that sits at the root of this repository — the list of the four X posts
-// that make up the entry — and drops an identical copy into the output
-// directory the grader hands it. The posts themselves are the entry; the
-// house reads them straight from X and scores their reposts, quotes and
-// likes. Nothing this program writes is scored.
-//
-// Run it the way the grader does (outside the grader, the two environment
-// variables stand in for /bot and /output):
-//   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
-// It prints nothing on success and exits 0. A non-zero exit fails the
-// entry before scoring, so any failure here is fatal on purpose.
+/**
+ * boost-x-posts-01
+ *
+ * Entry for the make.fun bounty "Boost make.fun's newest posts on X"
+ * (boost-x-daily-20261207-2000).
+ *
+ * The entry itself is four quote posts on X, listed in POSTS.json. This
+ * file's only job is to hand that list to the grader: read POSTS.json
+ * from the bot directory, check it is well formed, and write it out
+ * unchanged into the output directory. The house scores the posts by
+ * reading them on X (reposts, quotes, likes); nothing produced here is
+ * scored, so the program is kept as small and as strict as possible:
+ * any problem makes it fail loudly instead of passing bad data along.
+ *
+ * Run it the way the grader does:
+ *   mkdir -p out && MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
+ */
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? "/bot";
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+// The grader mounts the repository at /bot and wants output at /output.
+// The two environment variables let a local run stand in for both.
+const botDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
-const SOURCE = resolve(BOT_DIR, "POSTS.json");
-const TARGET = resolve(OUTPUT_DIR, "POSTS.json");
+const inPath = join(botDir, "POSTS.json");
+const outPath = join(outputDir, "POSTS.json");
 
-function fail(message: string): never {
-  console.error(`boost-x-posts-01: ${message}`);
+// A post address the entry may name: an x.com status link.
+const POST_ADDRESS = /^https:\/\/x\.com\/[^/]+\/status\/\d+$/;
+
+function die(reason: string): never {
+  console.error(`boost-x-posts-01: ${reason}`);
   process.exit(1);
 }
 
-let raw: string;
-try {
-  raw = readFileSync(SOURCE, "utf8");
-} catch (error) {
-  fail(`could not read ${SOURCE}: ${(error as Error).message}`);
+// Read POSTS.json and check it holds 1 to 4 valid X post addresses.
+// Returns the file's raw text, so what is written out is byte for byte
+// what was read in.
+function loadList(): string {
+  let text: string;
+  try {
+    text = readFileSync(inPath, "utf8");
+  } catch (error) {
+    die(`cannot read ${inPath}: ${(error as Error).message}`);
+  }
+
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    die(`POSTS.json is not valid JSON: ${(error as Error).message}`);
+  }
+
+  if (typeof data !== "object" || data === null) {
+    die('POSTS.json must be an object like {"posts": [...]}');
+  }
+  const posts = (data as { posts?: unknown }).posts;
+  if (!Array.isArray(posts)) {
+    die('POSTS.json must contain a "posts" array');
+  }
+  if (posts.length < 1 || posts.length > 4) {
+    die(`POSTS.json must name 1 to 4 posts, found ${posts.length}`);
+  }
+  for (const post of posts) {
+    if (typeof post !== "string" || !POST_ADDRESS.test(post)) {
+      die(`not an X post address: ${String(post)}`);
+    }
+  }
+  return text;
 }
 
-// The list must be a JSON object with a "posts" array of at most 4
-// X post addresses. Parse it here so a malformed list fails loudly
-// instead of being copied through.
-let parsed: unknown;
-try {
-  parsed = JSON.parse(raw);
-} catch (error) {
-  fail(`POSTS.json is not valid JSON: ${(error as Error).message}`);
-}
-
-const posts = (parsed as { posts?: unknown }).posts;
-if (!Array.isArray(posts) || posts.length === 0 || posts.length > 4) {
-  fail(`POSTS.json must hold a "posts" array of 1 to 4 addresses`);
-}
-for (const address of posts) {
-  if (typeof address !== "string" || !/^https:\/\/(x\.com|twitter\.com)\/\S+\/status\/\d+$/.test(address)) {
-    fail(`POSTS.json holds a bad post address: ${String(address)}`);
+function main(): void {
+  const text = loadList();
+  try {
+    mkdirSync(outputDir, { recursive: true });
+    writeFileSync(outPath, text, "utf8");
+  } catch (error) {
+    die(`cannot write ${outPath}: ${(error as Error).message}`);
   }
 }
 
-try {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
-  writeFileSync(TARGET, raw, "utf8");
-} catch (error) {
-  fail(`could not write ${TARGET}: ${(error as Error).message}`);
-}
+main();
